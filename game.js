@@ -7,31 +7,30 @@ const createScene = function (engine) {
   let gameStarted = false;
   let playerNode = null;
 
-  // All actors that need walk or idle updates
+  // All actors that get walk or idle updates every frame
   const animated = [];
 
-  // "sway" controls how strongly the procedural walk moves the body (animals move less)
   const PLAYER_CHOICES = [
-    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0, sway: 1 },
-    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0, sway: 1 },
-    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0, sway: 1 },
-    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0, sway: 1 }
+    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0 },
+    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
+    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 },
+    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0 }
   ];
 
   const PEOPLE = [
-    { file: "arab_female_20.glb",           height: 1.65, sway: 1 },
-    { file: "anita_-_female_character.glb", height: 1.65, sway: 1 },
-    { file: "female_character_simple.glb",  height: 1.65, sway: 1 },
-    { file: "low_poly_female_character.glb", height: 1.70, sway: 1 },
-    { file: "arab_female_with_abaya.glb",   height: 1.65, sway: 1 },
-    { file: "hijab_muslim_woman.glb",       height: 1.65, sway: 1 }
+    { file: "arab_female_20.glb",            height: 1.65, turn: 0 },
+    { file: "anita_-_female_character.glb",  height: 1.65, turn: 0 },
+    { file: "female_character_simple.glb",   height: 1.65, turn: 0 },
+    { file: "low_poly_female_character.glb", height: 1.70, turn: 0 },
+    { file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
+    { file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 }
   ];
 
-  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0, sway: 0.5 };
-  const CAMEL  = { file: "camel.glb", height: 2.0, turn: 0, sway: 0.4 };
-  const HORSE  = { file: "armored_horse.glb", height: 1.6, turn: 0, sway: 0.5 };
-  const DOOR   = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0, sway: 0 };
-  const VENDOR = { file: "male_character_3.glb", height: 1.75, turn: 0, sway: 0.6 };
+  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0 };
+  const CAMEL  = { file: "camel.glb", height: 2.0, turn: 0 };
+  const HORSE  = { file: "armored_horse.glb", height: 1.6, turn: 0 };
+  const DOOR   = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0 };
+  const VENDOR = { file: "male_character_3.glb", height: 1.75, turn: 0 };
 
   // ================= ATMOSPHERE =================
   scene.clearColor = new BABYLON.Color4(0.75, 0.85, 0.95, 1);
@@ -157,21 +156,22 @@ const createScene = function (engine) {
     return a + Math.random() * (b - a);
   }
 
-  // Finds walk and idle clips in a model, if it has any
+  // Finds a walk clip and an idle clip by name. Anything else (such as a dance) is ignored.
   function pickAnimations(groups) {
     const out = { all: groups || [], walk: null, idle: null };
     if (!groups || groups.length === 0) return out;
     groups.forEach((g) => g.stop());
-    out.walk = groups.find((g) => /walk|run|locomot/i.test(g.name)) || groups[0];
+    out.walk = groups.find((g) => /walk|run|locomot/i.test(g.name)) || null;
     out.idle = groups.find((g) => /idle|stand/i.test(g.name)) || null;
     return out;
   }
 
-  // Every frame: plays real animation if the model has it, otherwise bobs and sways the body
+  // Every frame: plays real walk or idle clips if the model has them,
+  // otherwise moves the whole body up and down and side to side.
   function applyWalk(node, dt) {
     const a = node.anims;
 
-    if (a && a.all.length > 0) {
+    if (a && (a.walk || a.idle)) {
       const target = node.isMoving ? a.walk : a.idle;
       if (node.currentAnim !== target) {
         a.all.forEach((g) => g.stop());
@@ -181,19 +181,19 @@ const createScene = function (engine) {
       return;
     }
 
-    // Procedural walk (no animation clips in the model)
+    // Procedural walk (no usable clips in the model)
     const goal = node.isMoving ? 1 : 0;
     node.amp += (goal - node.amp) * Math.min(1, dt * 6);
     if (node.isMoving) node.phase += dt * node.moveSpeed * 6;
 
     const p = node.phase;
     const b = node.body;
-    b.position.y = Math.abs(Math.sin(p)) * 0.04 * node.amp * node.sway;   // up-and-down step bounce
-    b.rotation.z = Math.sin(p) * 0.06 * node.amp * node.sway;             // side-to-side sway
-    b.rotation.x = 0.05 * node.amp * node.sway;                           // slight forward lean
+    b.position.y = Math.abs(Math.sin(p)) * 0.07 * node.amp;   // up-and-down step bounce
+    b.rotation.z = Math.sin(p) * 0.12 * node.amp;             // side-to-side sway
+    b.rotation.x = 0.08 * node.amp;                           // slight forward lean
   }
 
-  function setupActor(holder, body, def) {
+  function setupActor(holder, body) {
     holder.body = body;
     holder.anims = null;
     holder.currentAnim = null;
@@ -201,7 +201,6 @@ const createScene = function (engine) {
     holder.moveSpeed = 0;
     holder.phase = Math.random() * 10;
     holder.amp = 0;
-    holder.sway = def.sway !== undefined ? def.sway : 1;
   }
 
   // Loads a model, scales it to a realistic height, and stands it on the ground.
@@ -212,7 +211,7 @@ const createScene = function (engine) {
 
     const body = new BABYLON.TransformNode("body_" + def.file, scene);
     body.parent = holder;
-    setupActor(holder, body, def);
+    setupActor(holder, body);
     animated.push(holder);
 
     try {
@@ -281,9 +280,10 @@ const createScene = function (engine) {
         continue;
       }
 
-      // Face the direction of travel, then step toward the target
+      // Turn smoothly toward the target, then step forward
       const desired = Math.atan2(dx, dz);
-      node.rotation.y += Math.atan2(Math.sin(desired - node.rotation.y), Math.cos(desired - node.rotation.y)) * Math.min(1, dt * 4);
+      const diff = Math.atan2(Math.sin(desired - node.rotation.y), Math.cos(desired - node.rotation.y));
+      node.rotation.y += diff * Math.min(1, dt * 4);
 
       const step = Math.min(w.speed * dt, dist);
       node.position.x += (dx / dist) * step;
@@ -531,7 +531,7 @@ const createScene = function (engine) {
   async function spawnWorld() {
     const vendorX = centerX(8) - 0.5;
     const vendor = await loadActor(VENDOR, vendorX, 9, Math.PI);
-    vendor.isMoving = false;   // stands still by the blanket, with the idle pose
+    vendor.isMoving = false;   // stands still by the blanket
 
     loadActor(DOOR, KX - 12, KZ - 9, 0);
 
