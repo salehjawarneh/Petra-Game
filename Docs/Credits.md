@@ -1,0 +1,1 @@
+"Al-Khazneh - Petra, Jordan" (https://skfb.ly/pxAQW) by Global Digital Heritage and GDH-Afrika is licensed under Creative Commons Attribution-NonCommercial (http://creativecommons.org/licenses/by-nc/4.0/).
