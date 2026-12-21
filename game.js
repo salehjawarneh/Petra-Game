@@ -2,11 +2,34 @@ const createScene = function (engine) {
   const scene = new BABYLON.Scene(engine);
   const canvas = engine.getRenderingCanvas();
 
-  // ================= MODEL SETTINGS =================
-  // Files in the models/ folder. Leave a name empty ("") to skip it.
+  // ================= SETTINGS =================
   const MODEL_BASE = "models/";
-  const MODEL_PERSON = "";     // e.g. "arab_female_with_abaya.glb" (set after testing)
-  const MODEL_KHAZNEH = "";    // e.g. a reduced Khazneh file, once it's under 25 MB
+  let gameStarted = false;
+  let playerNode = null;
+
+  // Playable characters. "height" is the real height in metres the model is scaled to.
+  // "turn" rotates the model if it faces the wrong way (0, Math.PI/2, Math.PI, or -Math.PI/2).
+  const PLAYER_CHOICES = [
+    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0 },
+    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
+    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 },
+    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0 }
+  ];
+
+  // Walking people in the plaza (lighter files, so the phone loads faster)
+  const PEOPLE = [
+    { file: "arab_female_20.glb",            height: 1.65 },
+    { file: "anita_-_female_character.glb",  height: 1.65 },
+    { file: "female_character_simple.glb",   height: 1.65 },
+    { file: "low_poly_female_character.glb", height: 1.70 },
+    { file: "arab_female_with_abaya.glb",    height: 1.65 },
+    { file: "hijab_muslim_woman.glb",        height: 1.65 }
+  ];
+
+  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0 };
+  const CAMEL = { file: "camel.glb", height: 2.0, turn: 0 };
+  const HORSE = { file: "armored_horse.glb", height: 1.6, turn: 0 };
+  const DOOR = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0 };
 
   // ================= ATMOSPHERE =================
   scene.clearColor = new BABYLON.Color4(0.75, 0.85, 0.95, 1);
@@ -92,7 +115,6 @@ const createScene = function (engine) {
   const woodMat = colorMaterial("wood", 0.45, 0.3, 0.18);
   const greenMat = colorMaterial("green", 0.25, 0.45, 0.2);
   const tentMat = colorMaterial("tent", 0.35, 0.2, 0.1);
-  const donkeyMat = colorMaterial("donkey", 0.5, 0.45, 0.4);
   const markerMat = colorMaterial("marker", 1, 0.8, 0.3);
   markerMat.emissiveColor = new BABYLON.Color3(0.5, 0.4, 0.1);
 
@@ -129,22 +151,109 @@ const createScene = function (engine) {
     return mesh;
   }
 
-  // Loads a .glb model from the models/ folder. If it fails, the placeholder stays.
-  function loadModel(file, x, y, z, scale, fallback) {
-    if (!file) return;
-    const url = MODEL_BASE + file;
-    BABYLON.SceneLoader.ImportMeshAsync("", "", url, scene).then((result) => {
+  function rand(a, b) {
+    return a + Math.random() * (b - a);
+  }
+
+  // Finds walk, run, and idle animations inside a model, if it has any
+  function pickAnimations(groups) {
+    const out = { all: groups || [], walk: null, idle: null };
+    if (!groups || groups.length === 0) return out;
+    groups.forEach((g) => g.stop());
+    out.walk = groups.find((g) => /walk|run|locomot/i.test(g.name)) || groups[0];
+    out.idle = groups.find((g) => /idle|stand/i.test(g.name)) || null;
+    return out;
+  }
+
+  // Switches between walking and idle animation
+  function playAnim(actor, moving) {
+    const a = actor.anims;
+    if (!a || a.all.length === 0) return;
+    const target = moving ? a.walk : a.idle;
+    if (actor.currentAnim === target) return;
+    a.all.forEach((g) => g.stop());
+    actor.currentAnim = target;
+    if (target) target.start(true);
+  }
+
+  // Loads a model and scales it to a realistic height, standing on the ground.
+  // Returns a holder node that can be moved, rotated, or parented.
+  async function loadActor(def, x, z, heading) {
+    const holder = new BABYLON.TransformNode("actor_" + def.file, scene);
+    holder.position.set(x, 0, z);
+    holder.rotation.y = heading || 0;
+
+    try {
+      const result = await BABYLON.SceneLoader.ImportMeshAsync("", MODEL_BASE, def.file, scene);
       const root = result.meshes[0];
-      root.position.set(x, y, z);
-      root.scaling.setAll(scale);
+      root.parent = holder;
+
+      const b = root.getHierarchyBoundingVectors(true);
+      const rawHeight = b.max.y - b.min.y;
+      const s = rawHeight > 0.001 ? def.height / rawHeight : 1;
+      root.scaling.setAll(s);
+      root.position.y = -b.min.y * s;
+      root.rotation.y = def.turn || 0;
+
       result.meshes.forEach((m) => {
         m.receiveShadows = true;
         shadows.addShadowCaster(m);
       });
-      if (fallback) fallback.dispose();
-    }).catch((err) => {
-      console.warn("Model failed to load, keeping placeholder:", url, err);
-    });
+      holder.anims = pickAnimations(result.animationGroups);
+      return holder;
+    } catch (err) {
+      console.warn("Model not loaded, using placeholder:", def.file, err);
+      const cap = BABYLON.MeshBuilder.CreateCapsule("fallback", { height: def.height, radius: 0.3 }, scene);
+      cap.parent = holder;
+      cap.position.y = def.height / 2;
+      cap.material = colorMaterial("fb" + def.file, 0.5, 0.4, 0.3);
+      holder.anims = null;
+      return holder;
+    }
+  }
+
+  // Walking actors that wander inside a rectangle
+  const walkers = [];
+
+  async function spawnWanderer(def, bounds, speed) {
+    const x = rand(bounds.minX, bounds.maxX);
+    const z = rand(bounds.minZ, bounds.maxZ);
+    const node = await loadActor(def, x, z, 0);
+    walkers.push({ node, bounds, speed, target: null, wait: Math.random() * 3 });
+  }
+
+  function updateWanderers(dt) {
+    for (const w of walkers) {
+      const node = w.node;
+
+      if (w.wait > 0) {
+        w.wait -= dt;
+        playAnim(node, false);
+        continue;
+      }
+
+      if (!w.target) {
+        w.target = new BABYLON.Vector3(
+          rand(w.bounds.minX, w.bounds.maxX), 0, rand(w.bounds.minZ, w.bounds.maxZ)
+        );
+      }
+
+      const dx = w.target.x - node.position.x;
+      const dz = w.target.z - node.position.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+
+      if (dist < 0.6) {
+        w.target = null;
+        w.wait = 1 + Math.random() * 4;
+        continue;
+      }
+
+      node.rotation.y = Math.atan2(dx, dz);
+      const step = Math.min(w.speed * dt, dist);
+      node.position.x += (dx / dist) * step;
+      node.position.z += (dz / dist) * step;
+      playAnim(node, true);
+    }
   }
 
   function palm(x, z) {
@@ -155,16 +264,6 @@ const createScene = function (engine) {
 
   function tent(x, z) {
     place(BABYLON.MeshBuilder.CreateCylinder("tent", { height: 3, diameterTop: 0, diameterBottom: 6, tessellation: 8 }, scene), x, 1.5, z, tentMat);
-  }
-
-  function donkey(x, z) {
-    place(BABYLON.MeshBuilder.CreateBox("donkeyBody", { width: 0.7, height: 0.8, depth: 1.5 }, scene), x, 1.0, z, donkeyMat, false);
-    place(BABYLON.MeshBuilder.CreateBox("donkeyHead", { width: 0.4, height: 0.6, depth: 0.5 }, scene), x, 1.3, z + 0.9, donkeyMat, false);
-  }
-
-  function person(x, z, mat) {
-    const p = BABYLON.MeshBuilder.CreateCapsule("person", { height: 1.7, radius: 0.3 }, scene);
-    return place(p, x, 0.85, z, mat, false);
   }
 
   function tomb(x, z) {
@@ -213,7 +312,7 @@ const createScene = function (engine) {
     place(BABYLON.MeshBuilder.CreateBox("item", { size: 0.25 }, scene), blanketX - 0.6 + i * 0.3, 0.2, 7.6 + (i % 2) * 0.6, colorMaterial("item" + i, 0.85, 0.65, 0.2), false);
   }
 
-  // ================= KHAZNEH (simplified facade) =================
+  // ================= KHAZNEH (simplified placeholder) =================
   place(BABYLON.MeshBuilder.CreateBox("kFacade", { width: 22, height: 30, depth: 6 }, scene), KX, 15, KZ, rockKhazneh);
   for (const dx of [-9, -6, -3, 3, 6, 9]) {
     place(BABYLON.MeshBuilder.CreateCylinder("kColumn", { height: 12, diameter: 1.3, tessellation: 12 }, scene), KX + dx, 6, KZ - 3.6, rockKhazneh);
@@ -225,11 +324,7 @@ const createScene = function (engine) {
   dome.scaling.y = 0.6;
   place(BABYLON.MeshBuilder.CreateSphere("kUrn", { diameter: 1.6, segments: 12 }, scene), KX, 30.5, KZ - 3.5, rockKhazneh);
 
-  if (MODEL_KHAZNEH) {
-    loadModel(MODEL_KHAZNEH, KX, 0, KZ, 1, null);
-  }
-
-  // ================= PLAZA DETAILS =================
+  // ================= PLAZA SCENERY =================
   tomb(KX - 24, KZ + 10);
   tomb(KX + 26, KZ + 6);
   palm(KX - 14, KZ + 2);
@@ -237,26 +332,27 @@ const createScene = function (engine) {
   palm(KX - 18, KZ - 14);
   tent(KX + 20, KZ - 10);
   tent(KX - 22, KZ - 18);
-  donkey(KX + 8, KZ - 14);
-  donkey(KX + 10, KZ - 13);
   for (let i = 0; i < 4; i++) {
     place(BABYLON.MeshBuilder.CreateCylinder("ruin", { height: 2 + i * 1.2, diameter: 1.1 }, scene), KX - 26 + i * 2.5, 1 + i * 0.6, KZ + 20, rockKhazneh);
   }
 
-  // ================= PEOPLE =================
-  const clothA = colorMaterial("clothA", 0.2, 0.35, 0.6);
-  const clothB = colorMaterial("clothB", 0.7, 0.3, 0.25);
-  const clothC = colorMaterial("clothC", 0.9, 0.9, 0.85);
+  // ================= PLAYER (invisible collider, model attached when chosen) =================
+  const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.35 }, scene);
+  player.position = new BABYLON.Vector3(centerX(-8), 0.9, -8);
+  player.ellipsoid = new BABYLON.Vector3(0.35, 0.9, 0.35);
+  player.checkCollisions = true;
+  player.isVisible = false;
 
-  const vendorX = centerX(8) - 0.5;
-  const vendorCapsule = person(vendorX, 9, clothB);
-  loadModel(MODEL_PERSON, vendorX, 0, 9, 1, vendorCapsule);
-
-  const npcs = [
-    { mesh: person(KX - 6, KZ - 10, clothA), minX: KX - 12, maxX: KX + 12, dir: 1, speed: 1.2 },
-    { mesh: person(KX + 2, KZ - 14, clothC), minX: KX - 10, maxX: KX + 10, dir: -1, speed: 1.0 },
-    { mesh: person(KX - 2, KZ - 2, clothB), minX: KX - 12, maxX: KX + 12, dir: 1, speed: 1.4 }
-  ];
+  // ================= CAMERA =================
+  const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI / 2, 1.2, 7, player.position.clone(), scene);
+  camera.lockedTarget = player;
+  camera.lowerRadiusLimit = 3;
+  camera.upperRadiusLimit = 15;
+  camera.lowerBetaLimit = 0.2;
+  camera.upperBetaLimit = 1.4;
+  camera.checkCollisions = true;
+  camera.collisionRadius = new BABYLON.Vector3(0.4, 0.4, 0.4);
+  camera.attachControl(canvas, true);
 
   // ================= CHECKPOINTS =================
   const checkpoints = [
@@ -271,30 +367,13 @@ const createScene = function (engine) {
     marker.material = markerMat;
   }
 
-  // ================= PLAYER =================
-  const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.35 }, scene);
-  player.position = new BABYLON.Vector3(centerX(-8), 0.9, -8);
-  player.ellipsoid = new BABYLON.Vector3(0.35, 0.9, 0.35);
-  player.checkCollisions = true;
-  player.material = colorMaterial("playerMat", 0.25, 0.4, 0.65);
-  shadows.addShadowCaster(player);
-
-  // ================= CAMERA =================
-  const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI / 2, 1.2, 7, player.position.clone(), scene);
-  camera.lockedTarget = player;
-  camera.lowerRadiusLimit = 3;
-  camera.upperRadiusLimit = 15;
-  camera.lowerBetaLimit = 0.2;
-  camera.upperBetaLimit = 1.4;
-  camera.checkCollisions = true;
-  camera.collisionRadius = new BABYLON.Vector3(0.4, 0.4, 0.4);
-  camera.attachControl(canvas, true);
-
   // ================= LANGUAGE TEXT =================
   const T = {
     en: {
       close: "Close",
       help: "W/S move, A/D turn, Shift run, drag to rotate camera",
+      pickTitle: "Choose your character",
+      chars: { male: "Male guide", abaya: "Woman in abaya", hijab: "Woman in hijab", tourist: "Female tourist" },
       ticket: ["Petra Ticket Office", "Buy your ticket here. Petra is a UNESCO World Heritage Site."],
       siq: ["The Siq", "You are entering the Siq, a narrow gorge about 1.2 km long."],
       siqMid: ["Inside the Siq", "The gorge bends here. The Nabataeans carved water channels into these walls to carry water into the city."],
@@ -303,6 +382,8 @@ const createScene = function (engine) {
     ar: {
       close: "إغلاق",
       help: "W/S للحركة، A/D للدوران، Shift للجري، اسحب لتدوير الكاميرا",
+      pickTitle: "اختر شخصيتك",
+      chars: { male: "مرشد", abaya: "امرأة بالعباءة", hijab: "امرأة بالحجاب", tourist: "سائحة" },
       ticket: ["مكتب تذاكر البتراء", "اشترِ تذكرتك هنا. البتراء موقع تراث عالمي لدى اليونسكو."],
       siq: ["السيق", "أنت تدخل السيق، وهو وادٍ ضيق يبلغ طوله نحو 1.2 كم."],
       siqMid: ["داخل السيق", "ينحني الوادي هنا. نحت الأنباط قنوات المياه في هذه الجدران لنقل الماء إلى المدينة."],
@@ -311,6 +392,8 @@ const createScene = function (engine) {
     hu: {
       close: "Bezárás",
       help: "W/S mozgás, A/D fordulás, Shift futás, húzással forgathatod a kamerát",
+      pickTitle: "Válassz karaktert",
+      chars: { male: "Férfi idegenvezető", abaya: "Nő abájában", hijab: "Nő hidzsábban", tourist: "Női turista" },
       ticket: ["Petra jegypénztár", "Itt vásárolhatsz jegyet. Petra az UNESCO világörökségi helyszíne."],
       siq: ["A Siq", "Most belépsz a Siqbe, egy körülbelül 1,2 km hosszú, keskeny szurdokba."],
       siqMid: ["A Siqben", "A szurdok itt kanyarodik. A nabatei építők vízvezető csatornákat véstek ezekbe a falakba, hogy vizet vezessenek a városba."],
@@ -333,15 +416,53 @@ const createScene = function (engine) {
   const topBar = document.createElement("div");
   Object.assign(topBar.style, {
     position: "fixed", top: "10px", left: "10px", background: "rgba(0,0,0,0.5)", color: "#fff",
-    padding: "8px", borderRadius: "8px", fontFamily: "sans-serif", fontSize: "13px", zIndex: "10"
+    padding: "8px", borderRadius: "8px", fontFamily: "sans-serif", fontSize: "13px", zIndex: "30"
   });
   topBar.innerHTML = '<select id="langSel"><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select><div id="helpTxt" style="margin-top:6px"></div>';
   document.body.appendChild(topBar);
+
+  // Character picker (shown at the start)
+  const picker = document.createElement("div");
+  Object.assign(picker.style, {
+    position: "fixed", top: "0", left: "0", right: "0", bottom: "0",
+    background: "rgba(20,14,8,0.85)", display: "flex", flexDirection: "column",
+    alignItems: "center", justifyContent: "center", color: "#fff",
+    fontFamily: "sans-serif", zIndex: "20"
+  });
+  document.body.appendChild(picker);
+
+  function renderPicker() {
+    picker.dir = lang === "ar" ? "rtl" : "ltr";
+    picker.innerHTML = "";
+    const title = document.createElement("h2");
+    title.textContent = T[lang].pickTitle;
+    picker.appendChild(title);
+    PLAYER_CHOICES.forEach((c) => {
+      const btn = document.createElement("button");
+      btn.textContent = T[lang].chars[c.id];
+      Object.assign(btn.style, {
+        margin: "6px", padding: "12px 24px", fontSize: "16px", borderRadius: "8px", border: "none", cursor: "pointer"
+      });
+      btn.onclick = () => chooseCharacter(c);
+      picker.appendChild(btn);
+    });
+  }
+
+  async function chooseCharacter(choice) {
+    picker.style.display = "none";
+    gameStarted = true;
+    if (playerNode) playerNode.dispose();
+    playerNode = await loadActor(choice, 0, 0, 0);
+    playerNode.parent = player;
+    playerNode.position.set(0, -0.9, 0);
+    playerNode.rotation.y = 0;
+  }
 
   function renderPanel() {
     panel.dir = lang === "ar" ? "rtl" : "ltr";
     document.getElementById("helpTxt").textContent = T[lang].help;
     document.getElementById("cpClose").textContent = T[lang].close;
+    if (!gameStarted) renderPicker();
     if (!activeKey) return;
     const [title, body] = T[lang][activeKey];
     document.getElementById("cpTitle").textContent = title;
@@ -369,9 +490,35 @@ const createScene = function (engine) {
   window.addEventListener("keydown", (e) => { keys[e.code] = true; });
   window.addEventListener("keyup", (e) => { keys[e.code] = false; });
 
+  // ================= WORLD (people and animals) =================
+  async function spawnWorld() {
+    const vendorX = centerX(8) - 0.5;
+    const vendor = await loadActor({ file: "male_character_3.glb", height: 1.75, turn: 0 }, vendorX, 9, Math.PI);
+    playAnim(vendor, false);
+
+    loadActor(DOOR, KX - 12, 0, KZ - 9, 0);
+
+    // Plaza area in front of the Khazneh (keeps walkers away from the facade)
+    const plaza = { minX: KX - 26, maxX: KX + 26, minZ: KZ - 24, maxZ: KZ - 8 };
+
+    for (const p of PEOPLE) {
+      spawnWanderer(p, plaza, rand(0.8, 1.3));
+    }
+    spawnWanderer(DONKEY, plaza, 0.6);
+    spawnWanderer(DONKEY, plaza, 0.5);
+    spawnWanderer(CAMEL, plaza, 0.5);
+    spawnWanderer(HORSE, plaza, 1.5);
+  }
+  spawnWorld();
+
   // ================= GAME LOOP =================
   scene.onBeforeRenderObservable.add(() => {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+
+    updateWanderers(dt);
+
+    if (!gameStarted) return;
+
     const running = keys["ShiftLeft"] || keys["ShiftRight"];
     const speed = (running ? 5 : 2) * dt;
 
@@ -387,16 +534,13 @@ const createScene = function (engine) {
       player.moveWithCollisions(dir.scale(move * speed));
     }
 
+    if (playerNode) playAnim(playerNode, move !== 0);
+
     for (const cp of checkpoints) {
       if (!cp.seen && BABYLON.Vector3.Distance(player.position, cp.pos) < 2.5) {
         cp.seen = true;
         showPanel(cp.key);
       }
-    }
-
-    for (const npc of npcs) {
-      npc.mesh.position.x += npc.dir * npc.speed * dt;
-      if (npc.mesh.position.x > npc.maxX || npc.mesh.position.x < npc.minX) npc.dir *= -1;
     }
   });
 
