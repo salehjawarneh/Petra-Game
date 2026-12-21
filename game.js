@@ -4,13 +4,16 @@ const createScene = function (engine) {
 
   // ================= SETTINGS =================
   const MODEL_BASE = "models/";
-  // Rotates every model 180 degrees so it faces forward. If a model still faces the wrong way, change this to 0.
-  const FACING = Math.PI;
   let gameStarted = false;
   let playerNode = null;
 
-  // All actors that get walk or idle updates every frame
-  const animated = [];
+  // Facing options. The "Turn models" button cycles through these.
+  const FACING_OPTIONS = [Math.PI, 0, Math.PI / 2, -Math.PI / 2];
+  let facingIndex = 0;
+  let facingOffset = FACING_OPTIONS[facingIndex];
+
+  const animated = [];   // every actor that gets walk or idle updates
+  const allRoots = [];   // every loaded model root, so the facing can be changed for all
 
   const PLAYER_CHOICES = [
     { id: "male",    file: "male_character_3.glb",          height: 1.75 },
@@ -37,7 +40,7 @@ const createScene = function (engine) {
   // ================= ATMOSPHERE =================
   scene.clearColor = new BABYLON.Color4(0.75, 0.85, 0.95, 1);
   scene.fogMode = BABYLON.Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.004;
+  scene.fogDensity = 0.003;
   scene.fogColor = new BABYLON.Color3(0.9, 0.8, 0.68);
 
   // ================= LIGHT & SHADOWS =================
@@ -121,6 +124,8 @@ const createScene = function (engine) {
   const stoneMat = colorMaterial("stone", 0.85, 0.72, 0.55);
   const markerMat = colorMaterial("marker", 1, 0.8, 0.3);
   markerMat.emissiveColor = new BABYLON.Color3(0.5, 0.4, 0.1);
+  const beaconMat = colorMaterial("beacon", 0.3, 0.8, 1);
+  beaconMat.emissiveColor = new BABYLON.Color3(0.2, 0.6, 0.9);
 
   // ================= SKY & GROUND =================
   const sky = BABYLON.MeshBuilder.CreateSphere("sky", { diameter: 900, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene);
@@ -184,7 +189,6 @@ const createScene = function (engine) {
       return;
     }
 
-    // Procedural walk (no usable clips in the model)
     const goal = node.isMoving ? 1 : 0;
     node.amp += (goal - node.amp) * Math.min(1, dt * 6);
     if (node.isMoving) node.phase += dt * node.moveSpeed * 6;
@@ -227,7 +231,8 @@ const createScene = function (engine) {
       const s = rawHeight > 0.001 ? def.height / rawHeight : 1;
       root.scaling.setAll(s);
       root.position.y = -b.min.y * s;
-      root.rotation.y = FACING;
+      root.rotation.y = facingOffset;
+      allRoots.push(root);
 
       result.meshes.forEach((m) => {
         m.receiveShadows = true;
@@ -244,6 +249,11 @@ const createScene = function (engine) {
       cap.material = colorMaterial("fb" + def.file, 0.5, 0.4, 0.3);
     }
     return holder;
+  }
+
+  // Applies the current facing to every loaded model
+  function applyFacing() {
+    for (const r of allRoots) r.rotation.y = facingOffset;
   }
 
   // ================= WANDERERS =================
@@ -307,7 +317,7 @@ const createScene = function (engine) {
     place(BABYLON.MeshBuilder.CreateCylinder("tent", { height: 3, diameterTop: 0, diameterBottom: 6, tessellation: 8 }, scene), x, 1.5, z, tentMat);
   }
 
-  // Rock-cut tomb facade (placeholder shape, not a model of a real tomb)
+  // Rock-cut tomb facade (placeholder shape)
   function tomb(x, z) {
     place(BABYLON.MeshBuilder.CreateBox("tomb", { width: 10, height: 12, depth: 6 }, scene), x, 6, z, rockKhazneh);
     place(BABYLON.MeshBuilder.CreateBox("tombDoor", { width: 2.5, height: 4, depth: 0.3 }, scene), x, 2, z + 3.1, darkMat, false);
@@ -322,7 +332,7 @@ const createScene = function (engine) {
     place(BABYLON.MeshBuilder.CreateBox("colLintel", { width: len, height: 0.6, depth: 1.2 }, scene), startX + ((count - 1) * spacing) / 2, 6.3, z, stoneMat, false);
   }
 
-  // Curved row of seats (placeholder for the Nabataean Theatre)
+  // Curved rows of seats (placeholder for the Nabataean Theatre)
   function theatre(cx, cz) {
     for (let row = 0; row < 5; row++) {
       const r = 8 + row * 1.6;
@@ -334,6 +344,14 @@ const createScene = function (engine) {
         place(BABYLON.MeshBuilder.CreateBox("seat", { width: 1.4, height: h, depth: 1.2 }, scene), x, h / 2, z, rockKhazneh, false);
       }
     }
+  }
+
+  // Tall glowing pole so each sight can be seen from far away
+  function beacon(x, z) {
+    const pole = BABYLON.MeshBuilder.CreateCylinder("beacon", { height: 22, diameter: 0.3 }, scene);
+    pole.position.set(x, 11, z);
+    pole.material = beaconMat;
+    pole.isPickable = false;
   }
 
   // ================= SIQ PATH =================
@@ -404,8 +422,13 @@ const createScene = function (engine) {
   }
 
   // ================= SIGHTS (placeholder shapes, not accurate models) =================
-  colonnade(KX - 50, KZ + 38, 10, 3);     // Colonnaded Street
-  theatre(KX + 45, KZ + 30);              // Nabataean Theatre
+  const COLONNADE = { x: KX - 50, z: KZ + 38 };
+  const THEATRE = { x: KX + 45, z: KZ + 30 };
+  colonnade(COLONNADE.x, COLONNADE.z, 10, 3);
+  theatre(THEATRE.x, THEATRE.z);
+  beacon(COLONNADE.x, COLONNADE.z);
+  beacon(THEATRE.x, THEATRE.z);
+  beacon(KX, KZ - 8);
 
   // ================= PLAYER (invisible collider; chosen model is attached) =================
   const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.35 }, scene);
@@ -430,8 +453,8 @@ const createScene = function (engine) {
     { key: "ticket", pos: new BABYLON.Vector3(-8, 0, -12.5), seen: false },
     { key: "siq", pos: new BABYLON.Vector3(centerX(0), 0, 0), seen: false },
     { key: "siqMid", pos: new BABYLON.Vector3(centerX(30), 0, 30), seen: false },
-    { key: "colonnade", pos: new BABYLON.Vector3(KX - 38, 0, KZ + 38), seen: false },
-    { key: "theatre", pos: new BABYLON.Vector3(KX + 45, 0, KZ + 30), seen: false },
+    { key: "colonnade", pos: new BABYLON.Vector3(COLONNADE.x + 12, 0, COLONNADE.z), seen: false },
+    { key: "theatre", pos: new BABYLON.Vector3(THEATRE.x, 0, THEATRE.z + 6), seen: false },
     { key: "khazneh", pos: new BABYLON.Vector3(KX, 0, KZ - 8), seen: false }
   ];
   for (const cp of checkpoints) {
@@ -445,6 +468,8 @@ const createScene = function (engine) {
     en: {
       close: "Close",
       help: "W/S move, A/D turn, Shift run, drag to rotate camera",
+      turn: "Turn models",
+      facing: "Models facing",
       pickTitle: "Choose your character",
       chars: { male: "Male guide", abaya: "Woman in abaya", hijab: "Woman in hijab", tourist: "Female tourist" },
       ticket: ["Petra Ticket Office", "Buy your ticket here. Petra is a UNESCO World Heritage Site."],
@@ -457,6 +482,8 @@ const createScene = function (engine) {
     ar: {
       close: "إغلاق",
       help: "W/S للحركة، A/D للدوران، Shift للجري، اسحب لتدوير الكاميرا",
+      turn: "تدوير النماذج",
+      facing: "اتجاه النماذج",
       pickTitle: "اختر شخصيتك",
       chars: { male: "مرشد", abaya: "امرأة بالعباءة", hijab: "امرأة بالحجاب", tourist: "سائحة" },
       ticket: ["مكتب تذاكر البتراء", "اشترِ تذكرتك هنا. البتراء موقع تراث عالمي لدى اليونسكو."],
@@ -469,6 +496,8 @@ const createScene = function (engine) {
     hu: {
       close: "Bezárás",
       help: "W/S mozgás, A/D fordulás, Shift futás, húzással forgathatod a kamerát",
+      turn: "Modellek forgatása",
+      facing: "Modellek iránya",
       pickTitle: "Válassz karaktert",
       chars: { male: "Férfi idegenvezető", abaya: "Nő abájában", hijab: "Nő hidzsábban", tourist: "Női turista" },
       ticket: ["Petra jegypénztár", "Itt vásárolhatsz jegyet. Petra az UNESCO világörökségi helyszíne."],
@@ -497,7 +526,10 @@ const createScene = function (engine) {
     position: "fixed", top: "10px", left: "10px", background: "rgba(0,0,0,0.5)", color: "#fff",
     padding: "8px", borderRadius: "8px", fontFamily: "sans-serif", fontSize: "13px", zIndex: "30"
   });
-  topBar.innerHTML = '<select id="langSel"><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select><div id="helpTxt" style="margin-top:6px"></div>';
+  topBar.innerHTML =
+    '<select id="langSel"><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select>' +
+    '<div><button id="turnBtn" style="margin-top:6px;padding:6px 10px"></button></div>' +
+    '<div id="helpTxt" style="margin-top:6px"></div>';
   document.body.appendChild(topBar);
 
   const picker = document.createElement("div");
@@ -536,10 +568,24 @@ const createScene = function (engine) {
     playerNode = node;
   }
 
+  function turnLabel() {
+    const deg = Math.round((facingOffset * 180) / Math.PI);
+    return T[lang].turn + " (" + T[lang].facing + ": " + deg + "°)";
+  }
+
+  function cycleFacing() {
+    facingIndex = (facingIndex + 1) % FACING_OPTIONS.length;
+    facingOffset = FACING_OPTIONS[facingIndex];
+    applyFacing();
+    document.getElementById("turnBtn").textContent = turnLabel();
+    console.log("Models facing offset (degrees):", Math.round((facingOffset * 180) / Math.PI));
+  }
+
   function renderPanel() {
     panel.dir = lang === "ar" ? "rtl" : "ltr";
     document.getElementById("helpTxt").textContent = T[lang].help;
     document.getElementById("cpClose").textContent = T[lang].close;
+    document.getElementById("turnBtn").textContent = turnLabel();
     if (!gameStarted) renderPicker();
     if (!activeKey) return;
     const [title, body] = T[lang][activeKey];
@@ -561,18 +607,22 @@ const createScene = function (engine) {
     lang = e.target.value;
     renderPanel();
   };
+  document.getElementById("turnBtn").onclick = cycleFacing;
   renderPanel();
 
   // ================= KEYBOARD =================
   const keys = {};
-  window.addEventListener("keydown", (e) => { keys[e.code] = true; });
+  window.addEventListener("keydown", (e) => {
+    keys[e.code] = true;
+    if (e.code === "KeyR") cycleFacing();
+  });
   window.addEventListener("keyup", (e) => { keys[e.code] = false; });
 
   // ================= WORLD =================
   async function spawnWorld() {
     const vendorX = centerX(8) - 0.5;
     const vendor = await loadActor(VENDOR, vendorX, 9, Math.PI);
-    vendor.isMoving = false;   // stands still by the blanket
+    vendor.isMoving = false;
 
     loadActor(DOOR, KX - 12, KZ - 9, 0);
 
