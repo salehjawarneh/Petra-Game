@@ -7,29 +7,31 @@ const createScene = function (engine) {
   let gameStarted = false;
   let playerNode = null;
 
-  // Playable characters. "height" is the real height in metres the model is scaled to.
-  // "turn" rotates the model if it faces the wrong way (0, Math.PI/2, Math.PI, or -Math.PI/2).
+  // All actors that need walk or idle updates
+  const animated = [];
+
+  // "sway" controls how strongly the procedural walk moves the body (animals move less)
   const PLAYER_CHOICES = [
-    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0 },
-    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
-    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 },
-    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0 }
+    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0, sway: 1 },
+    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0, sway: 1 },
+    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0, sway: 1 },
+    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0, sway: 1 }
   ];
 
-  // Walking people in the plaza (lighter files, so the phone loads faster)
   const PEOPLE = [
-    { file: "arab_female_20.glb",            height: 1.65 },
-    { file: "anita_-_female_character.glb",  height: 1.65 },
-    { file: "female_character_simple.glb",   height: 1.65 },
-    { file: "low_poly_female_character.glb", height: 1.70 },
-    { file: "arab_female_with_abaya.glb",    height: 1.65 },
-    { file: "hijab_muslim_woman.glb",        height: 1.65 }
+    { file: "arab_female_20.glb",           height: 1.65, sway: 1 },
+    { file: "anita_-_female_character.glb", height: 1.65, sway: 1 },
+    { file: "female_character_simple.glb",  height: 1.65, sway: 1 },
+    { file: "low_poly_female_character.glb", height: 1.70, sway: 1 },
+    { file: "arab_female_with_abaya.glb",   height: 1.65, sway: 1 },
+    { file: "hijab_muslim_woman.glb",       height: 1.65, sway: 1 }
   ];
 
-  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0 };
-  const CAMEL = { file: "camel.glb", height: 2.0, turn: 0 };
-  const HORSE = { file: "armored_horse.glb", height: 1.6, turn: 0 };
-  const DOOR = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0 };
+  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0, sway: 0.5 };
+  const CAMEL  = { file: "camel.glb", height: 2.0, turn: 0, sway: 0.4 };
+  const HORSE  = { file: "armored_horse.glb", height: 1.6, turn: 0, sway: 0.5 };
+  const DOOR   = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0, sway: 0 };
+  const VENDOR = { file: "male_character_3.glb", height: 1.75, turn: 0, sway: 0.6 };
 
   // ================= ATMOSPHERE =================
   scene.clearColor = new BABYLON.Color4(0.75, 0.85, 0.95, 1);
@@ -155,7 +157,7 @@ const createScene = function (engine) {
     return a + Math.random() * (b - a);
   }
 
-  // Finds walk, run, and idle animations inside a model, if it has any
+  // Finds walk and idle clips in a model, if it has any
   function pickAnimations(groups) {
     const out = { all: groups || [], walk: null, idle: null };
     if (!groups || groups.length === 0) return out;
@@ -165,28 +167,58 @@ const createScene = function (engine) {
     return out;
   }
 
-  // Switches between walking and idle animation
-  function playAnim(actor, moving) {
-    const a = actor.anims;
-    if (!a || a.all.length === 0) return;
-    const target = moving ? a.walk : a.idle;
-    if (actor.currentAnim === target) return;
-    a.all.forEach((g) => g.stop());
-    actor.currentAnim = target;
-    if (target) target.start(true);
+  // Every frame: plays real animation if the model has it, otherwise bobs and sways the body
+  function applyWalk(node, dt) {
+    const a = node.anims;
+
+    if (a && a.all.length > 0) {
+      const target = node.isMoving ? a.walk : a.idle;
+      if (node.currentAnim !== target) {
+        a.all.forEach((g) => g.stop());
+        node.currentAnim = target;
+        if (target) target.start(true);
+      }
+      return;
+    }
+
+    // Procedural walk (no animation clips in the model)
+    const goal = node.isMoving ? 1 : 0;
+    node.amp += (goal - node.amp) * Math.min(1, dt * 6);
+    if (node.isMoving) node.phase += dt * node.moveSpeed * 6;
+
+    const p = node.phase;
+    const b = node.body;
+    b.position.y = Math.abs(Math.sin(p)) * 0.04 * node.amp * node.sway;   // up-and-down step bounce
+    b.rotation.z = Math.sin(p) * 0.06 * node.amp * node.sway;             // side-to-side sway
+    b.rotation.x = 0.05 * node.amp * node.sway;                           // slight forward lean
   }
 
-  // Loads a model and scales it to a realistic height, standing on the ground.
-  // Returns a holder node that can be moved, rotated, or parented.
+  function setupActor(holder, body, def) {
+    holder.body = body;
+    holder.anims = null;
+    holder.currentAnim = null;
+    holder.isMoving = false;
+    holder.moveSpeed = 0;
+    holder.phase = Math.random() * 10;
+    holder.amp = 0;
+    holder.sway = def.sway !== undefined ? def.sway : 1;
+  }
+
+  // Loads a model, scales it to a realistic height, and stands it on the ground.
   async function loadActor(def, x, z, heading) {
     const holder = new BABYLON.TransformNode("actor_" + def.file, scene);
     holder.position.set(x, 0, z);
     holder.rotation.y = heading || 0;
 
+    const body = new BABYLON.TransformNode("body_" + def.file, scene);
+    body.parent = holder;
+    setupActor(holder, body, def);
+    animated.push(holder);
+
     try {
       const result = await BABYLON.SceneLoader.ImportMeshAsync("", MODEL_BASE, def.file, scene);
       const root = result.meshes[0];
-      root.parent = holder;
+      root.parent = body;
 
       const b = root.getHierarchyBoundingVectors(true);
       const rawHeight = b.max.y - b.min.y;
@@ -199,20 +231,20 @@ const createScene = function (engine) {
         m.receiveShadows = true;
         shadows.addShadowCaster(m);
       });
+
       holder.anims = pickAnimations(result.animationGroups);
-      return holder;
+      console.log("Model", def.file, "animation clips:", (result.animationGroups || []).map((g) => g.name));
     } catch (err) {
       console.warn("Model not loaded, using placeholder:", def.file, err);
       const cap = BABYLON.MeshBuilder.CreateCapsule("fallback", { height: def.height, radius: 0.3 }, scene);
-      cap.parent = holder;
+      cap.parent = body;
       cap.position.y = def.height / 2;
       cap.material = colorMaterial("fb" + def.file, 0.5, 0.4, 0.3);
-      holder.anims = null;
-      return holder;
     }
+    return holder;
   }
 
-  // Walking actors that wander inside a rectangle
+  // ================= WANDERERS =================
   const walkers = [];
 
   async function spawnWanderer(def, bounds, speed) {
@@ -228,7 +260,7 @@ const createScene = function (engine) {
 
       if (w.wait > 0) {
         w.wait -= dt;
-        playAnim(node, false);
+        node.isMoving = false;
         continue;
       }
 
@@ -245,17 +277,23 @@ const createScene = function (engine) {
       if (dist < 0.6) {
         w.target = null;
         w.wait = 1 + Math.random() * 4;
+        node.isMoving = false;
         continue;
       }
 
-      node.rotation.y = Math.atan2(dx, dz);
+      // Face the direction of travel, then step toward the target
+      const desired = Math.atan2(dx, dz);
+      node.rotation.y += Math.atan2(Math.sin(desired - node.rotation.y), Math.cos(desired - node.rotation.y)) * Math.min(1, dt * 4);
+
       const step = Math.min(w.speed * dt, dist);
       node.position.x += (dx / dist) * step;
       node.position.z += (dz / dist) * step;
-      playAnim(node, true);
+      node.isMoving = true;
+      node.moveSpeed = w.speed;
     }
   }
 
+  // ================= SCENERY =================
   function palm(x, z) {
     place(BABYLON.MeshBuilder.CreateCylinder("trunk", { height: 7, diameter: 0.5 }, scene), x, 3.5, z, woodMat);
     const crown = place(BABYLON.MeshBuilder.CreateSphere("crown", { diameter: 3, segments: 6 }, scene), x, 7.2, z, greenMat, false);
@@ -305,7 +343,7 @@ const createScene = function (engine) {
   place(BABYLON.MeshBuilder.CreateBox("officeRoof", { width: 6.6, height: 0.4, depth: 4.6 }, scene), -8, 4.2, -16, woodMat, false);
   place(BABYLON.MeshBuilder.CreateBox("counter", { width: 3, height: 1, depth: 1 }, scene), -8, 0.5, -13.5, woodMat);
 
-  // ================= SIQ DETAILS =================
+  // ================= SIQ BLANKET =================
   const blanketX = centerX(8) - halfWidth(8) * 0.45;
   place(BABYLON.MeshBuilder.CreateBox("blanket", { width: 2, height: 0.05, depth: 1.5 }, scene), blanketX, 0.03, 8, colorMaterial("blanket", 0.7, 0.2, 0.2), false);
   for (let i = 0; i < 5; i++) {
@@ -336,7 +374,7 @@ const createScene = function (engine) {
     place(BABYLON.MeshBuilder.CreateCylinder("ruin", { height: 2 + i * 1.2, diameter: 1.1 }, scene), KX - 26 + i * 2.5, 1 + i * 0.6, KZ + 20, rockKhazneh);
   }
 
-  // ================= PLAYER (invisible collider, model attached when chosen) =================
+  // ================= PLAYER (invisible collider; chosen model is attached) =================
   const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.35 }, scene);
   player.position = new BABYLON.Vector3(centerX(-8), 0.9, -8);
   player.ellipsoid = new BABYLON.Vector3(0.35, 0.9, 0.35);
@@ -421,7 +459,6 @@ const createScene = function (engine) {
   topBar.innerHTML = '<select id="langSel"><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select><div id="helpTxt" style="margin-top:6px"></div>';
   document.body.appendChild(topBar);
 
-  // Character picker (shown at the start)
   const picker = document.createElement("div");
   Object.assign(picker.style, {
     position: "fixed", top: "0", left: "0", right: "0", bottom: "0",
@@ -451,11 +488,11 @@ const createScene = function (engine) {
   async function chooseCharacter(choice) {
     picker.style.display = "none";
     gameStarted = true;
-    if (playerNode) playerNode.dispose();
-    playerNode = await loadActor(choice, 0, 0, 0);
-    playerNode.parent = player;
-    playerNode.position.set(0, -0.9, 0);
-    playerNode.rotation.y = 0;
+    const node = await loadActor(choice, 0, 0, 0);
+    node.parent = player;
+    node.position.set(0, -0.9, 0);
+    node.rotation.y = 0;
+    playerNode = node;
   }
 
   function renderPanel() {
@@ -490,20 +527,17 @@ const createScene = function (engine) {
   window.addEventListener("keydown", (e) => { keys[e.code] = true; });
   window.addEventListener("keyup", (e) => { keys[e.code] = false; });
 
-  // ================= WORLD (people and animals) =================
+  // ================= WORLD =================
   async function spawnWorld() {
     const vendorX = centerX(8) - 0.5;
-    const vendor = await loadActor({ file: "male_character_3.glb", height: 1.75, turn: 0 }, vendorX, 9, Math.PI);
-    playAnim(vendor, false);
+    const vendor = await loadActor(VENDOR, vendorX, 9, Math.PI);
+    vendor.isMoving = false;   // stands still by the blanket, with the idle pose
 
-    loadActor(DOOR, KX - 12, 0, KZ - 9, 0);
+    loadActor(DOOR, KX - 12, KZ - 9, 0);
 
-    // Plaza area in front of the Khazneh (keeps walkers away from the facade)
     const plaza = { minX: KX - 26, maxX: KX + 26, minZ: KZ - 24, maxZ: KZ - 8 };
 
-    for (const p of PEOPLE) {
-      spawnWanderer(p, plaza, rand(0.8, 1.3));
-    }
+    for (const p of PEOPLE) spawnWanderer(p, plaza, rand(0.8, 1.3));
     spawnWanderer(DONKEY, plaza, 0.6);
     spawnWanderer(DONKEY, plaza, 0.5);
     spawnWanderer(CAMEL, plaza, 0.5);
@@ -516,6 +550,9 @@ const createScene = function (engine) {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
 
     updateWanderers(dt);
+
+    // Walk or idle for every actor (wanderers, vendor, player)
+    for (const node of animated) applyWalk(node, dt);
 
     if (!gameStarted) return;
 
@@ -534,7 +571,10 @@ const createScene = function (engine) {
       player.moveWithCollisions(dir.scale(move * speed));
     }
 
-    if (playerNode) playAnim(playerNode, move !== 0);
+    if (playerNode) {
+      playerNode.isMoving = move !== 0;
+      playerNode.moveSpeed = running ? 5 : 2;
+    }
 
     for (const cp of checkpoints) {
       if (!cp.seen && BABYLON.Vector3.Distance(player.position, cp.pos) < 2.5) {
