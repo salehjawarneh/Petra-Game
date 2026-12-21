@@ -4,6 +4,8 @@ const createScene = function (engine) {
 
   // ================= SETTINGS =================
   const MODEL_BASE = "models/";
+  // Rotates every model 180 degrees so it faces forward. If a model still faces the wrong way, change this to 0.
+  const FACING = Math.PI;
   let gameStarted = false;
   let playerNode = null;
 
@@ -11,26 +13,26 @@ const createScene = function (engine) {
   const animated = [];
 
   const PLAYER_CHOICES = [
-    { id: "male",    file: "male_character_3.glb",          height: 1.75, turn: 0 },
-    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
-    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 },
-    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70, turn: 0 }
+    { id: "male",    file: "male_character_3.glb",          height: 1.75 },
+    { id: "abaya",   file: "arab_female_with_abaya.glb",    height: 1.65 },
+    { id: "hijab",   file: "hijab_muslim_woman.glb",        height: 1.65 },
+    { id: "tourist", file: "low_poly_female_character.glb", height: 1.70 }
   ];
 
   const PEOPLE = [
-    { file: "arab_female_20.glb",            height: 1.65, turn: 0 },
-    { file: "anita_-_female_character.glb",  height: 1.65, turn: 0 },
-    { file: "female_character_simple.glb",   height: 1.65, turn: 0 },
-    { file: "low_poly_female_character.glb", height: 1.70, turn: 0 },
-    { file: "arab_female_with_abaya.glb",    height: 1.65, turn: 0 },
-    { file: "hijab_muslim_woman.glb",        height: 1.65, turn: 0 }
+    { file: "arab_female_20.glb",            height: 1.65 },
+    { file: "anita_-_female_character.glb",  height: 1.65 },
+    { file: "female_character_simple.glb",   height: 1.65 },
+    { file: "low_poly_female_character.glb", height: 1.70 },
+    { file: "arab_female_with_abaya.glb",    height: 1.65 },
+    { file: "hijab_muslim_woman.glb",        height: 1.65 }
   ];
 
-  const DONKEY = { file: "donkey_13.glb", height: 1.2, turn: 0 };
-  const CAMEL  = { file: "camel.glb", height: 2.0, turn: 0 };
-  const HORSE  = { file: "armored_horse.glb", height: 1.6, turn: 0 };
-  const DOOR   = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5, turn: 0 };
-  const VENDOR = { file: "male_character_3.glb", height: 1.75, turn: 0 };
+  const DONKEY = { file: "donkey_13.glb", height: 1.2 };
+  const CAMEL  = { file: "camel.glb", height: 2.0 };
+  const HORSE  = { file: "armored_horse.glb", height: 1.6 };
+  const DOOR   = { file: "treasury_door_inscription_-_petra_jordan.glb", height: 2.5 };
+  const VENDOR = { file: "male_character_3.glb", height: 1.75 };
 
   // ================= ATMOSPHERE =================
   scene.clearColor = new BABYLON.Color4(0.75, 0.85, 0.95, 1);
@@ -116,6 +118,7 @@ const createScene = function (engine) {
   const woodMat = colorMaterial("wood", 0.45, 0.3, 0.18);
   const greenMat = colorMaterial("green", 0.25, 0.45, 0.2);
   const tentMat = colorMaterial("tent", 0.35, 0.2, 0.1);
+  const stoneMat = colorMaterial("stone", 0.85, 0.72, 0.55);
   const markerMat = colorMaterial("marker", 1, 0.8, 0.3);
   markerMat.emissiveColor = new BABYLON.Color3(0.5, 0.4, 0.1);
 
@@ -188,9 +191,9 @@ const createScene = function (engine) {
 
     const p = node.phase;
     const b = node.body;
-    b.position.y = Math.abs(Math.sin(p)) * 0.07 * node.amp;   // up-and-down step bounce
-    b.rotation.z = Math.sin(p) * 0.12 * node.amp;             // side-to-side sway
-    b.rotation.x = 0.08 * node.amp;                           // slight forward lean
+    b.position.y = Math.abs(Math.sin(p)) * 0.07 * node.amp;
+    b.rotation.z = Math.sin(p) * 0.12 * node.amp;
+    b.rotation.x = 0.08 * node.amp;
   }
 
   function setupActor(holder, body) {
@@ -224,7 +227,7 @@ const createScene = function (engine) {
       const s = rawHeight > 0.001 ? def.height / rawHeight : 1;
       root.scaling.setAll(s);
       root.position.y = -b.min.y * s;
-      root.rotation.y = def.turn || 0;
+      root.rotation.y = FACING;
 
       result.meshes.forEach((m) => {
         m.receiveShadows = true;
@@ -304,9 +307,33 @@ const createScene = function (engine) {
     place(BABYLON.MeshBuilder.CreateCylinder("tent", { height: 3, diameterTop: 0, diameterBottom: 6, tessellation: 8 }, scene), x, 1.5, z, tentMat);
   }
 
+  // Rock-cut tomb facade (placeholder shape, not a model of a real tomb)
   function tomb(x, z) {
     place(BABYLON.MeshBuilder.CreateBox("tomb", { width: 10, height: 12, depth: 6 }, scene), x, 6, z, rockKhazneh);
     place(BABYLON.MeshBuilder.CreateBox("tombDoor", { width: 2.5, height: 4, depth: 0.3 }, scene), x, 2, z + 3.1, darkMat, false);
+  }
+
+  // Row of columns with a lintel (placeholder for the Colonnaded Street)
+  function colonnade(startX, z, count, spacing) {
+    for (let i = 0; i < count; i++) {
+      place(BABYLON.MeshBuilder.CreateCylinder("colCol", { height: 6, diameter: 0.8, tessellation: 12 }, scene), startX + i * spacing, 3, z, stoneMat);
+    }
+    const len = (count - 1) * spacing + 1.5;
+    place(BABYLON.MeshBuilder.CreateBox("colLintel", { width: len, height: 0.6, depth: 1.2 }, scene), startX + ((count - 1) * spacing) / 2, 6.3, z, stoneMat, false);
+  }
+
+  // Curved row of seats (placeholder for the Nabataean Theatre)
+  function theatre(cx, cz) {
+    for (let row = 0; row < 5; row++) {
+      const r = 8 + row * 1.6;
+      const h = 0.5 + row * 0.5;
+      for (let i = 0; i <= 14; i++) {
+        const a = Math.PI * (i / 14);
+        const x = cx + Math.cos(a) * r;
+        const z = cz - Math.sin(a) * r;
+        place(BABYLON.MeshBuilder.CreateBox("seat", { width: 1.4, height: h, depth: 1.2 }, scene), x, h / 2, z, rockKhazneh, false);
+      }
+    }
   }
 
   // ================= SIQ PATH =================
@@ -365,6 +392,8 @@ const createScene = function (engine) {
   // ================= PLAZA SCENERY =================
   tomb(KX - 24, KZ + 10);
   tomb(KX + 26, KZ + 6);
+  tomb(KX - 50, KZ - 30);
+  tomb(KX + 50, KZ - 30);
   palm(KX - 14, KZ + 2);
   palm(KX + 13, KZ + 4);
   palm(KX - 18, KZ - 14);
@@ -373,6 +402,10 @@ const createScene = function (engine) {
   for (let i = 0; i < 4; i++) {
     place(BABYLON.MeshBuilder.CreateCylinder("ruin", { height: 2 + i * 1.2, diameter: 1.1 }, scene), KX - 26 + i * 2.5, 1 + i * 0.6, KZ + 20, rockKhazneh);
   }
+
+  // ================= SIGHTS (placeholder shapes, not accurate models) =================
+  colonnade(KX - 50, KZ + 38, 10, 3);     // Colonnaded Street
+  theatre(KX + 45, KZ + 30);              // Nabataean Theatre
 
   // ================= PLAYER (invisible collider; chosen model is attached) =================
   const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.35 }, scene);
@@ -397,6 +430,8 @@ const createScene = function (engine) {
     { key: "ticket", pos: new BABYLON.Vector3(-8, 0, -12.5), seen: false },
     { key: "siq", pos: new BABYLON.Vector3(centerX(0), 0, 0), seen: false },
     { key: "siqMid", pos: new BABYLON.Vector3(centerX(30), 0, 30), seen: false },
+    { key: "colonnade", pos: new BABYLON.Vector3(KX - 38, 0, KZ + 38), seen: false },
+    { key: "theatre", pos: new BABYLON.Vector3(KX + 45, 0, KZ + 30), seen: false },
     { key: "khazneh", pos: new BABYLON.Vector3(KX, 0, KZ - 8), seen: false }
   ];
   for (const cp of checkpoints) {
@@ -415,6 +450,8 @@ const createScene = function (engine) {
       ticket: ["Petra Ticket Office", "Buy your ticket here. Petra is a UNESCO World Heritage Site."],
       siq: ["The Siq", "You are entering the Siq, a narrow gorge about 1.2 km long."],
       siqMid: ["Inside the Siq", "The gorge bends here. The Nabataeans carved water channels into these walls to carry water into the city."],
+      colonnade: ["The Colonnaded Street", "This row of columns was part of the city centre in the Roman period, after the city was expanded. The columns shown here are a simple placeholder."],
+      theatre: ["The Nabataean Theatre", "This theatre was carved into the cliff face and used for public gatherings. Archaeologists still study its history. The seats shown here are a simple placeholder."],
       khazneh: ["The Khazneh (Treasury)", "This carved facade is most likely a tomb or temple from the Nabataean period. Its popular name comes from a Bedouin legend about treasure hidden in the urn at the top. That is only a legend, and no treasure was found."]
     },
     ar: {
@@ -425,6 +462,8 @@ const createScene = function (engine) {
       ticket: ["مكتب تذاكر البتراء", "اشترِ تذكرتك هنا. البتراء موقع تراث عالمي لدى اليونسكو."],
       siq: ["السيق", "أنت تدخل السيق، وهو وادٍ ضيق يبلغ طوله نحو 1.2 كم."],
       siqMid: ["داخل السيق", "ينحني الوادي هنا. نحت الأنباط قنوات المياه في هذه الجدران لنقل الماء إلى المدينة."],
+      colonnade: ["الشارع ذو الأعمدة", "كانت هذه الصفوف من الأعمدة جزءا من وسط المدينة في العصر الروماني، بعد توسيعها. الأعمدة المعروضة هنا مجسمات بسيطة."],
+      theatre: ["المسرح النبطي", "نُحت هذا المسرح في جرف الصخر، وكان يُستخدم للتجمعات العامة. ما زال علماء الآثار يدرسون تاريخه. المقاعد المعروضة هنا مجسمات بسيطة."],
       khazneh: ["الخزنة", "هذه الواجهة المنحوتة هي على الأرجح مقبرة أو معبد من العصر النبطي. اسمها الشائع مستمد من أسطورة بدوية عن كنز مخبأ في الجرة في الأعلى، وهي أسطورة لم يُعثر فيها على أي كنز."]
     },
     hu: {
@@ -435,6 +474,8 @@ const createScene = function (engine) {
       ticket: ["Petra jegypénztár", "Itt vásárolhatsz jegyet. Petra az UNESCO világörökségi helyszíne."],
       siq: ["A Siq", "Most belépsz a Siqbe, egy körülbelül 1,2 km hosszú, keskeny szurdokba."],
       siqMid: ["A Siqben", "A szurdok itt kanyarodik. A nabatei építők vízvezető csatornákat véstek ezekbe a falakba, hogy vizet vezessenek a városba."],
+      colonnade: ["Oszlopos utca", "Ez az oszlopsor a római korban, a város kibővítése után a városközpont része volt. Az itt látható oszlopok egyszerű helyettesítő modellek."],
+      theatre: ["A nabatei színház", "Ezt a színházat a sziklafalba vésték, és nyilvános összejövetelekre használták. A régészek ma is kutatják a történetét. Az itt látható ülések egyszerű helyettesítő modellek."],
       khazneh: ["A Khazne (Kincstár)", "Ez a sziklába vésett homlokzat valószínűleg nabatei kori sírépület vagy szentély. Népszerű neve egy beduin legendából származik, amely szerint a tetején álló vázában kincs rejtőzik. Ez csak legenda; kincset soha nem találtak."]
     }
   };
@@ -551,7 +592,6 @@ const createScene = function (engine) {
 
     updateWanderers(dt);
 
-    // Walk or idle for every actor (wanderers, vendor, player)
     for (const node of animated) applyWalk(node, dt);
 
     if (!gameStarted) return;
